@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, ForeignKey, String, Text
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.constants.workflow import Stage
@@ -13,6 +13,7 @@ class Run(Base):
     dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id"), index=True)
     label: Mapped[str] = mapped_column(String(100))
     parameter: Mapped[float]
+    supplement_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
     actor: Mapped[str] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(20), default=Stage.QUEUED.value, index=True)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)

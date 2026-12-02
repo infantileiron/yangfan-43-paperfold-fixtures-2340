@@ -16,10 +16,11 @@
 | 模块 | 接口 |
 |---|---|
 | 试折轮廓与短单工票 | `GET /api/datasets` 查询，`POST /api/datasets` 按内容哈希登记 CSV |
-| 单压机班次计划 | `POST /api/runs` 提交异步计算，`GET /api/runs/{id}` 读取状态、结果和指标 |
-| 交样可行性 | `GET /api/domain/crease-press-board/{run_id}` 提供下游结构化数据，`GET /api/runs/{id}/csv` 导出明细 |
+| 单压机班次计划 | `POST /api/runs` 提交异步计算（可选 `supplement_quota` 当班补测额度），`GET /api/runs/{id}` 读取状态、结果和指标 |
+| 交样可行性 | `GET /api/domain/crease-press-board/{run_id}` 提供下游结构化数据（含 `deferred[].reason`、`quota`、`supplements`），`GET /api/runs/{id}/csv` 导出明细 |
+| 实测回传再判 | `POST /api/runs/{id}/feedback` 回传补测实测（精确值或更窄区间），收窄范围并用同一额度台账重新判定 |
 | 换模与走台班次表 | `POST /api/runs/{id}/review` 复核签发，`GET /api/runs/{id}/handoff.csv` 导出已签发项目 |
-| 审计 | `GET /api/audit` 读取导入、计算、签发、退回记录 |
+| 审计 | `GET /api/audit` 读取导入、计算、签发、退回、实测回传记录 |
 
 ## 模型与输入
 
@@ -44,6 +45,25 @@
 运行参数 `preference_quantile` 默认 0.52，范围 0.2–0.8。较高偏好倾向保留更多分族。
 
 数据不足或输入口径不成立时，任务返回 `failed` 及诊断信息。演示使用固定种子；可用数据版本 SHA-256、运行参数与依赖版本复现。
+
+## 范围截面、候选族与补测额度
+
+短单的五个截面量（厚度、槽宽、压线深度、回弹、折脊偏移）有些只量出范围。范围单元格可写 `0.42~0.68`、`0.42-0.68`、`[0.42, 0.68]`、`0.42至0.68` 等（端点仍受各列 min/max 约束，下界不得大于上界）；点值仍写普通数字。消息传递分族在标准化中点上进行，但排程判定不拿中点直接分族：
+
+1. **找全可能的族**：以历史试条经 Affinity Propagation 选出的真实代表为族，按每列机械允差（标准化半径 1）的允差带与区间盒求交，列出全部候选族及候选编号。
+2. **全范围才排**：只有当最近族代表在整个区间内唯一不变（对距离平方差做端点最小化验证），且同族同一夹具在区间每一端点都满足五列逐列允差时，才把该单按优先级/时限序列排入单机；压次不足、交样超时仍分别落 `压次不足`、`交样超时`。
+3. **跨族单最多补测一项**：对每个候选截面列计算 minimax 得分——补测该列得到精确值后，最坏情况下仍存活的候选族数；选择“最坏情况下排除候选族最多”的列（并列取标准化区间更宽者，再按五列固定顺序）。结果行 `supplement` 与交接单 `supplements` 带完整打分表。
+4. **当班额度共享且并发安全**：`src/business/supplement.py` 的 `ShiftQuota` 以锁内“检查-扣减”保证并发领用不超额；领用键为 `supplement:<sample_id>`，重试返回原记录（`replayed=true`）不重复扣；额度快照可序列化并恢复，供实测回传后的重判续用同一台账。运行参数 `supplement_quota`（`POST /api/runs` 可选，缺省取 `profile.json` 的 `supplement_quota.default=4`）。
+5. **等待不挡确定单**：领到额度的跨族单决定为 `待补测`，不进入压机时钟与夹具占用；已确定的点值/窄范围单仍按原序列排产，时钟与换模续用规则不变。
+6. **实测回传再判**：`POST /api/runs/{id}/feedback` 收 `measurements`（`{sample_id, field, value}` 或 `{sample_id, field, lo, hi}`），与登记区间取交集收窄后，用恢复的额度台账重新 `analyze` 并刷新产物；已签复核的运行返回 409。回传后能全范围合用的照常排产；每单只允许一项补测，仍不合用或当初未领到额度的单落 `独立试压`，并在 `GET /api/domain/crease-press-board/{run_id}` 的 `deferred[].reason` / 结果行 `reason`、`reason_code` 中写明缘由（`SUPPLEMENT_PENDING`、`QUOTA_DENIED`、`SUPPLEMENT_STILL_UNFIT`、`NO_CANDIDATE_FAMILY` 等）。
+
+固定区间场景（36 条历史试条、3 套夹具、7 张含范围短单）在 `src/business/scenario.py`，可直接运行：
+
+```bash
+cd backend
+python -m scripts.range_demo 2   # 参数为当班补测额度
+python -m pytest tests -q         # 43 个用例：区间解析、额度并发/幂等、策略、CSV 往返、HTTP 全链路
+```
 
 ## 启动
 

@@ -45,7 +45,18 @@ def coerce(value, field, line):
         return value
     try:
         number = float(value)
-    except ValueError as exc:
+    except ValueError:
+        if field.get("range"):
+            # 截面只量出范围时允许 ``0.42~0.68`` / ``[0.42, 0.68]`` 等写法，
+            # 规范化为 ``lo~hi`` 文本，交由业务层按区间判定。
+            from src.business.ranges import parse_range_text
+
+            lo, hi = parse_range_text(value)
+            lower = field.get("min", -math.inf)
+            upper = field.get("max", math.inf)
+            if lo < lower or hi > upper:
+                raise ValueError(f"{label}超出允许范围。")
+            return f"{format(lo, 'g')}~{format(hi, 'g')}"
         raise ValueError(f"{label}应为数字。") from exc
     if not math.isfinite(number) or number < field.get("min", -math.inf) or number > field.get("max", math.inf):
         raise ValueError(f"{label}超出允许范围。")

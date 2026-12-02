@@ -1,6 +1,10 @@
 import numpy as np
 
-FEATURES = ("thickness", "channel", "depth", "rebound", "offset")
+from .ranges import FEATURE_KEYS, midpoint_vector
+
+# 兼容旧引用：五个截面量的键顺序。
+FEATURES = FEATURE_KEYS
+
 TOLERANCE = np.array((.18, .38, .17, 6., .14))
 
 
@@ -8,6 +12,8 @@ def prepare(rows):
     groups = {key: [] for key in ("历史试条", "夹具", "待排单")}
     for row in sorted(rows, key=lambda row: row["sample_id"]):
         group = row["split"]
+        if group not in groups:
+            raise ValueError(f"{row['sample_id']} 的用途「{group}」不在登记口径内。")
         checks = (("presses", group != "历史试条"), ("priority", group == "待排单"),
                   ("setup", group == "夹具"), ("due", group == "待排单"))
         for key, expected in checks:
@@ -20,5 +26,6 @@ def prepare(rows):
     if len(rows) > 480:
         raise ValueError("每班最多安排 480 条轮廓记录。")
     ordered = groups["历史试条"] + groups["夹具"] + groups["待排单"]
-    scale = np.array([[row[key] for key in FEATURES] for row in ordered]) / TOLERANCE
+    # 消息传递仍在标准化中点向量上进行；范围的全区间判定在排程阶段另做。
+    scale = np.array([midpoint_vector(row) for row in ordered]) / TOLERANCE
     return ordered, scale

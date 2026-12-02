@@ -31,9 +31,15 @@ def submit(body, actor):
     control = PROFILE["parameter"]
     if not control["min"] <= body.parameter <= control["max"]:
         raise HTTPException(422, f"「{control['label']}」超出允许范围。")
+    quota_control = PROFILE.get("supplement_quota", {})
+    if body.supplement_quota is not None and not (
+        quota_control.get("min", 0) <= body.supplement_quota <= quota_control.get("max", 60)
+    ):
+        raise HTTPException(422, f"「{quota_control.get('label', '补测额度')}」超出允许范围。")
     with Session.begin() as db:
         datasets.require(db, body.dataset_id)
-        run = Run(dataset_id=body.dataset_id, label=body.label, parameter=body.parameter, actor=actor)
+        run = Run(dataset_id=body.dataset_id, label=body.label, parameter=body.parameter,
+                  supplement_quota=body.supplement_quota, actor=actor)
         db.add(run)
         db.flush()
         record(db, actor, "run_queued", run.id)
